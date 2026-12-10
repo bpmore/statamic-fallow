@@ -148,7 +148,7 @@ final class Report
      */
     private function field(FieldTally $tally): array
     {
-        $rate = $tally->denominator === 0 ? null : round($tally->filled / $tally->denominator, 4);
+        $rate = $tally->denominator === 0 ? null : $tally->filled / $tally->denominator;
 
         $row = [
             'path' => $tally->path,
@@ -163,7 +163,7 @@ final class Report
             $row['filled_inherited'] = $tally->filledInherited;
         }
 
-        $row['fill_rate'] = $rate;
+        $row['fill_rate'] = $rate === null ? null : round($rate, 4);
         $row['status'] = $this->status($rate);
 
         if ($tally->type === 'toggle') {
