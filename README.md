@@ -47,7 +47,7 @@ does not exist is an error, not an empty result.
 
 Exit codes: `0` finished and nothing in `--fail-on` was found, `1` finished
 and at least one of `dead`, `sparse`, or `orphans` was found, `2` the input
-was wrong.
+was invalid or a JSON report could not be written.
 
 With `--json` and no path, stdout is the JSON document and only the JSON
 document, so `php please fallow:audit --json | jq .summary` works.
