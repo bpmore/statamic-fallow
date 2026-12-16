@@ -9,13 +9,14 @@ use Bpmore\Fallow\Analysis\Report;
 use Bpmore\Fallow\Analysis\Scope;
 use Bpmore\Fallow\Analysis\UnknownScope;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\File;
 use Statamic\Console\RunsInPlease;
 
 /**
  * `php please fallow:audit`. Spec section 6.
  *
  * Exit codes: 0 done and nothing in --fail-on was found, 1 done and at
- * least one condition was found, 2 the input was wrong.
+ * least one condition was found, 2 invalid input or a failed JSON export.
  */
 class AuditCommand extends Command
 {
@@ -48,7 +49,9 @@ class AuditCommand extends Command
             return self::EXIT_INVALID;
         }
 
-        $this->output($report);
+        if (! $this->output($report)) {
+            return self::EXIT_INVALID;
+        }
 
         foreach ($failOn as $condition) {
             if ($report->has($condition)) {
@@ -106,7 +109,7 @@ class AuditCommand extends Command
      * `--json` alone means the JSON is the whole of stdout. `--json=path`
      * writes the file and prints the human report as usual.
      */
-    private function output(Report $report): void
+    private function output(Report $report): bool
     {
         $path = $this->option('json');
         $jsonWanted = $this->input->hasParameterOption('--json') || $path !== null;
@@ -116,17 +119,57 @@ class AuditCommand extends Command
         if ($jsonWanted && ($path === null || $path === '' || is_bool($path))) {
             $this->output->write($report->toJson()."\n", false, \Symfony\Component\Console\Output\OutputInterface::OUTPUT_RAW);
 
-            return;
+            return true;
         }
 
-        if ($jsonWanted) {
-            file_put_contents((string) $path, $report->toJson()."\n");
+        if ($jsonWanted && ! $this->writeJson((string) $path, $report->toJson()."\n")) {
+            $this->components->error("Could not write the complete JSON report to [{$path}].");
+
+            return false;
         }
 
         $this->human($report);
 
         if ($jsonWanted) {
             $this->components->info("JSON written to {$path}");
+        }
+
+        return true;
+    }
+
+    /** Replace a local report only after the new contents are fully written. */
+    private function writeJson(string $path, string $json): bool
+    {
+        if (preg_match('/^[a-z][a-z0-9+.-]*:\/\//i', $path) || (file_exists($path) && ! is_file($path))) {
+            return @File::put($path, $json) === strlen($json);
+        }
+
+        $existing = realpath($path);
+
+        if ($existing === false ? is_link($path) : ! is_writable($existing)) {
+            return false;
+        }
+
+        $path = $existing === false ? $path : $existing;
+        $directory = realpath(dirname($path));
+        $temporary = $directory === false ? false : @tempnam($directory, '.fallow-');
+
+        if ($temporary === false) {
+            return false;
+        }
+
+        try {
+            // tempnam can fall back to a different filesystem when the requested directory is unwritable.
+            if (realpath(dirname($temporary)) !== $directory || @File::put($temporary, $json) !== strlen($json)) {
+                return false;
+            }
+
+            $permissions = $existing === false ? false : @fileperms($existing);
+            $mode = $permissions === false ? 0666 & ~umask() : $permissions & 0777;
+
+            return @chmod($temporary, $mode) && @rename($temporary, $path);
+        } finally {
+            @unlink($temporary);
         }
     }
 

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\File;
 
 /*
  * Spec section 6 and section 9.4 items 6 to 9.
@@ -18,8 +19,12 @@ test('--json alone puts only JSON on stdout', function () {
         ->and(trim($output))->toEndWith('}');
 });
 
-test('--json=path writes the report to the file and keeps stdout human', function () {
+test('--json=path writes the report to the file and keeps stdout human', function (bool $existing) {
     $path = sys_get_temp_dir().'/fallow-'.uniqid().'.json';
+
+    if ($existing) {
+        file_put_contents($path, "{\"previous\":true}\n");
+    }
 
     $code = Artisan::call('statamic:fallow:audit', ['--json' => $path, '--collection' => ['pages']]);
     $output = Artisan::output();
@@ -31,6 +36,49 @@ test('--json=path writes the report to the file and keeps stdout human', functio
         ->and(json_decode($output, true))->toBeNull();
 
     unlink($path);
+})->with(['new report' => false, 'replacing an old report' => true]);
+
+test('--json=path fails when the destination cannot be written', function () {
+    $path = sys_get_temp_dir().'/fallow-'.uniqid();
+    mkdir($path);
+
+    try {
+        $code = Artisan::call('statamic:fallow:audit', ['--json' => $path]);
+
+        expect($code)->toBe(2)
+            ->and(Artisan::output())->toContain('Could not write the complete JSON report', $path)
+            ->not->toContain('JSON written')
+            ->and(is_dir($path))->toBeTrue();
+    } finally {
+        rmdir($path);
+    }
+});
+
+test('--json=path keeps the previous report when the replacement is only partly written', function () {
+    $directory = sys_get_temp_dir().'/fallow-'.uniqid();
+    mkdir($directory);
+    $path = $directory.'/report.json';
+    $previous = "{\"previous\":true}\n";
+    file_put_contents($path, $previous);
+
+    try {
+        File::partialMock()->shouldReceive('put')->once()
+            ->withArgs(fn (string $temporary, string $contents): bool => realpath(dirname($temporary)) === realpath($directory)
+                && $temporary !== $path
+                && strlen($contents) > 1)
+            ->andReturnUsing(fn (string $temporary, string $contents): int => file_put_contents($temporary, substr($contents, 0, 1)));
+
+        $code = Artisan::call('statamic:fallow:audit', ['--json' => $path]);
+
+        expect($code)->toBe(2)
+            ->and(Artisan::output())->toContain('Could not write the complete JSON report', $path)
+            ->not->toContain('JSON written')
+            ->and(file_get_contents($path))->toBe($previous)
+            ->and(scandir($directory))->toBe(['.', '..', 'report.json']);
+    } finally {
+        unlink($path);
+        rmdir($directory);
+    }
 });
 
 test('--fail-on=dead exits 1 on the pages fixture', function () {
